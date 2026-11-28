@@ -42,6 +42,27 @@ async def test_a_session_serves_responses(serve):
     assert response.id.startswith("resp_") and response.output_text == "ok"
 
 
+@pytest.mark.parametrize("api", ["chat", "responses", "namespace"])
+async def test_strict_tools_are_refused_before_generation(gateway, api):
+    server = Server(gateway())
+    http = over(server)
+    sid = await Session.open(http)
+    client = await harness(http, sid)
+    function = {"name": "f", "strict": True, "parameters": {"type": "object"}}
+    with pytest.raises(BadRequestError, match="strict") as error:
+        if api == "chat":
+            await client.chat.completions.create(
+                model="m", messages=[USER], tools=[{"type": "function", "function": function}]
+            )
+        else:
+            tool = {"type": "function", **function}
+            if api == "namespace":
+                tool = {"type": "namespace", "name": "clock", "description": "Time.", "tools": [tool]}
+            await client.responses.create(model="m", input=[{"type": "message", **USER}], tools=[tool])
+    assert error.value.status_code == 400 and error.value.param == "tools[0]"
+    assert not server.gateway.engine.calls and not server.sessions[sid].turns
+
+
 async def test_an_unknown_session_is_404(serve):
     with pytest.raises(NotFoundError, match="no session 'nope'"):
         await (await harness(serve(), "nope")).chat.completions.create(model="m", messages=[USER])

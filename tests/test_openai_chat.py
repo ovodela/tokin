@@ -71,6 +71,24 @@ def test_tools_keep_the_key_order_they_came_in():
     assert list(request(tools=[tool]).tools[0]) == ["type", "function"]
 
 
+@pytest.mark.parametrize("strict", [True, 1, "true"])
+def test_strict_tools_are_refused_at_their_flag(strict):
+    allowed = {"type": "function", "function": {"name": "first"}}
+    unsupported = {"type": "function", "function": {"name": "second", "strict": strict}}
+    with pytest.raises(ValidationError, match="generation is unconstrained") as error:
+        request(tools=[allowed, unsupported])
+    assert error.value.errors()[0]["loc"] == ("tools", 1, "function", "strict")
+
+
+@pytest.mark.parametrize("strict", [{}, {"strict": False}, {"strict": None}], ids=["omitted", "false", "null"])
+def test_non_strict_tools_keep_the_sent_shape(strict):
+    function = {**strict, "parameters": {"type": "object"}, "name": "f"}
+    tool = {"type": "function", "function": function}
+    got = request(tools=[tool]).chat_request().tools
+    assert got == [tool]
+    assert list(got[0]["function"]) == list(function)
+
+
 def test_a_bad_lazy_item_is_located_in_its_message():
     no_id = {"type": "function", "function": {"name": "f", "arguments": "{}"}}
     with pytest.raises(ValidationError) as e:

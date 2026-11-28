@@ -124,6 +124,24 @@ def test_a_tools_nulls_are_left_out_of_its_function():
     assert tool["function"] == {"name": "f", "strict": False}
 
 
+@pytest.mark.parametrize("namespaced", [False, True], ids=["function", "namespace"])
+def test_strict_tools_are_refused_at_their_flag(namespaced):
+    function = {**TOOL, "name": "second", "strict": True}
+    unsupported = {**CLOCK, "tools": [function]} if namespaced else function
+    with pytest.raises(ValidationError, match="strict") as error:
+        request(tools=[TOOL, unsupported])
+    location = ("tools", 1, "namespace", "tools", 0, "strict") if namespaced else ("tools", 1, "function", "strict")
+    assert error.value.errors()[0]["loc"] == location
+
+
+@pytest.mark.parametrize("strict", [{}, {"strict": False}, {"strict": None}], ids=["omitted", "false", "null"])
+def test_non_strict_tools_keep_the_sent_shape(strict):
+    function = {"type": "function", **strict, "parameters": {"type": "object"}, "name": "f"}
+    got = request(tools=[function]).chat_request().tools[0]["function"]
+    expected = {k: v for k, v in function.items() if k != "type" and v is not None}
+    assert got == expected and list(got) == list(expected)
+
+
 def test_a_custom_tool_is_a_function_of_one_string_input_its_grammar_describes():
     (tool,) = request(tools=[PATCH]).chat_request().tools
     text = {"type": "string", "description": "Must match this lark grammar:\nstart: x"}

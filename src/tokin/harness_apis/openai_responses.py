@@ -165,7 +165,8 @@ class FunctionTool(TypedDict):
     name: str
     description: NotRequired[str | None]
     parameters: NotRequired[dict[str, Any] | None]
-    strict: NotRequired[bool | None]
+    # Tool schemas are prompt text; generation does not enforce them.
+    strict: NotRequired[Literal[False] | None]
 
 
 @with_config(ConfigDict(extra="forbid"))

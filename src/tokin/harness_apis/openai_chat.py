@@ -56,7 +56,22 @@ class OpenAIChatRequest(HarnessRequest, extra="forbid"):
         Templates print tools whole with `tojson`; `pydantic` rebuilds a TypedDict in declared order, `function`
         before `type`, where harnesses and servers put `type` first.
         """
-        handler(value)
+        for i, tool in enumerate(handler(value) or []):
+            if tool["function"].get("strict") is True:
+                error = ValueError(
+                    "strict tool schemas are not served: generation is unconstrained; set `strict` to false or omit it"
+                )
+                raise ValidationError.from_exception_data(
+                    "tools",
+                    [
+                        {
+                            "type": "value_error",
+                            "loc": (i, "function", "strict"),
+                            "input": tool["function"]["strict"],
+                            "ctx": {"error": error},
+                        }
+                    ],
+                )
         return value
 
     @field_validator("messages", mode="plain")
