@@ -46,6 +46,7 @@ def served(reason: str) -> WrapValidator:
     return WrapValidator(refuse)
 
 
+# Accept echoed response metadata so clients can resend output items unchanged.
 class TextPart(BaseModel, extra="forbid"):
     type: Literal["input_text", "output_text"]
     text: str
