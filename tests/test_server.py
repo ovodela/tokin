@@ -42,6 +42,76 @@ async def test_a_session_serves_responses(serve):
     assert response.id.startswith("resp_") and response.output_text == "ok"
 
 
+@pytest.mark.parametrize("api", ["chat", "responses"])
+@pytest.mark.parametrize("stream", [False, True], ids=["response", "stream"])
+@pytest.mark.parametrize("reasoning", [None, "", "edited"], ids=["omitted", "empty", "rewritten"])
+async def test_reasoning_changes_preserve_branches(gateway, api, stream, reasoning):
+    g = gateway(said("<think>because</think>ok"), said("ok"), said("ok"))
+    server = Server(g)
+    http = over(server)
+    sid = await Session.open(http)
+    client = await harness(http, sid)
+    if api == "chat":
+        first = await client.chat.completions.create(model="m", messages=[USER])
+        echo = {"role": "assistant", "content": first.choices[0].message.content}
+        if reasoning is not None:
+            echo["reasoning_content"] = reasoning
+    else:
+        first = await client.responses.create(model="m", input=[{"type": "message", **USER}])
+        echo = [item.model_dump() for item in first.output if item.type == "message"]
+        if reasoning is not None:
+            echo.insert(0, {"type": "reasoning", "content": [{"type": "reasoning_text", "text": reasoning}]})
+    prefix = server.sessions[sid].rollout(0).token_ids
+    for content in ("again", "different"):
+        observation = {"role": "user", "content": content}
+        if api == "chat":
+            second = await client.chat.completions.create(model="m", messages=[USER, echo, observation], stream=stream)
+        else:
+            history = [{"type": "message", **USER}, *echo, {"type": "message", **observation}]
+            second = await client.responses.create(model="m", input=history, stream=stream)
+        if stream:
+            async for _ in second:
+                pass
+        assert g.engine.calls[-1][0] == prefix + g.template.encode(g.template.apply_increment([observation]))
+    session = server.sessions[sid]
+    assert [t.parent for t in session.turns] == [None, 0, 0]
+    assert session.turns[0].messages[-1]["reasoning_content"] == "because"
+
+
+async def test_null_reasoning_is_refused_before_generation(gateway):
+    g = gateway(said("<think>because</think>ok"))
+    server = Server(g)
+    http = over(server)
+    sid = await Session.open(http)
+    client = await harness(http, sid)
+    await client.chat.completions.create(model="m", messages=[USER])
+    echo = {"role": "assistant", "content": "ok", "reasoning_content": None}
+    with pytest.raises(BadRequestError) as error:
+        await client.chat.completions.create(model="m", messages=[USER, echo, {"role": "user", "content": "again"}])
+    assert error.value.param == "messages[1]"
+    assert len(g.engine.calls) == len(server.sessions[sid].turns) == 1
+
+
+async def test_a_reasoning_only_response_needs_a_reply_placeholder(gateway):
+    g = gateway(said("<think>because</think>"), said("ok"), said("ok"))
+    server = Server(g)
+    http = over(server)
+    sid = await Session.open(http)
+    client = await harness(http, sid)
+    initial = {"type": "message", **USER}
+    first = await client.responses.create(model="m", input=[initial])
+    assert [item.type for item in first.output] == ["reasoning"]
+    again = {"role": "user", "content": "again"}
+    await client.responses.create(model="m", input=[initial, {"type": "message", **again}])
+    assert g.engine.calls[1][0] == g.template.encode(g.template.apply([USER, again]))
+    other = {"role": "user", "content": "different"}
+    placeholder = {"type": "message", "role": "assistant", "content": ""}
+    await client.responses.create(model="m", input=[initial, placeholder, {"type": "message", **other}])
+    session = server.sessions[sid]
+    assert [t.parent for t in session.turns] == [None, None, 0]
+    assert g.engine.calls[2][0] == session.rollout(0).token_ids + g.template.encode(g.template.apply_increment([other]))
+
+
 async def test_an_unknown_session_is_404(serve):
     with pytest.raises(NotFoundError, match="no session 'nope'"):
         await (await harness(serve(), "nope")).chat.completions.create(model="m", messages=[USER])

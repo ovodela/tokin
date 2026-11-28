@@ -96,10 +96,103 @@ class TestAttach:
         s = Session(turns=[turn([1], [2], [USER, CALLED])])
         assert s.attach([USER, {**CALLED, "tool_calls": [call]}, RESULT], None) == 0
 
-    def test_a_reply_whose_reasoning_was_dropped_opens_a_root(self):
-        # As the OpenAI Agents SDK echoes replies: the harness changed the context, so its turn renders it as sent.
-        s = Session(turns=[turn([1], [2], [USER, {**CALLED, "reasoning_content": "because"}])])
+    @pytest.mark.parametrize("reasoning", [{}, {"reasoning_content": None}, {"reasoning_content": ""}])
+    @pytest.mark.parametrize("reply", [REPLY, {**CALLED, "content": None}], ids=["text", "call"])
+    def test_matches_omitted_reasoning(self, reply, reasoning):
+        kept = {**reply, "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept])])
+        assert s.attach([USER, {**reply, **reasoning}, AGAIN], None) == 0
+        assert s.turns[0].messages[-1] == kept
+
+    @pytest.mark.parametrize("reasoning", [None, "", "because"])
+    def test_ignores_explicit_reasoning_edits(self, reasoning):
+        kept = {**REPLY, "reasoning_content": reasoning}
+        s = Session(turns=[turn([1], [2], [USER, kept])])
+        assert s.attach([USER, {**REPLY, "reasoning_content": "edited"}, AGAIN], None) == 0
+
+    @pytest.mark.parametrize("kept", [None, "", "because"])
+    @pytest.mark.parametrize("sent", [None, "", "because", "edited"])
+    def test_ignores_reasoning_on_empty_replies(self, kept, sent):
+        reply = {"role": "assistant", "content": None, "reasoning_content": kept}
+        s = Session(turns=[turn([1], [2], [USER, reply])])
+        assert s.attach([USER, {**reply, "content": "", "reasoning_content": sent}, AGAIN], None) == 0
+
+    def test_keeps_visible_whitespace_significant(self):
+        kept = {**REPLY, "content": "ok\n", "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept])])
+        assert s.attach([USER, REPLY, AGAIN], None) is None
+
+    def test_omitted_reasoning_requires_the_same_roles(self):
+        kept = {**REPLY, "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept])])
+        assert s.attach([USER, {**REPLY, "role": "user"}, AGAIN], None) is None
+
+    @pytest.mark.parametrize("ids", [["c2", "c1"], ["c1"]], ids=["reordered", "filtered"])
+    def test_requires_the_same_ordered_calls(self, ids):
+        calls = [{**CALLED["tool_calls"][0], "id": i} for i in ("c1", "c2")]
+        kept = {**CALLED, "tool_calls": calls, "reasoning_content": "because"}
+        echo = {**CALLED, "tool_calls": [{**calls[0], "id": i} for i in ids]}
+        s = Session(turns=[turn([1], [2], [USER, kept])])
+        assert s.attach([USER, echo, RESULT], None) is None
+
+    def test_omitted_reasoning_continues_the_full_path(self):
+        kept = {**CALLED, "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept]), turn([3], [4], [RESULT, kept], 0)])
+        assert s.attach([USER, CALLED, RESULT, CALLED, AGAIN], None) == 1
+
+    def test_empty_replies_match_by_full_path(self):
+        kept = {"role": "assistant", "content": None, "reasoning_content": "because"}
+        echo = {"role": "assistant", "content": "", "tool_calls": []}
+        s = Session(
+            turns=[
+                turn([1], [2], [USER, kept]),
+                turn([3], [4], [AGAIN, kept], 0),
+                turn([5], [6], [AGAIN, kept], 1),
+            ]
+        )
+        assert s.attach([USER, echo, AGAIN, echo, AGAIN, echo, OTHER], None) == 2
+        assert s.attach([USER, echo, AGAIN, echo, OTHER], None) == 1
+        assert s.attach([USER, echo, OTHER, echo, AGAIN], None) == 0
+
+    def test_a_dropped_empty_reply_opens_a_root(self):
+        kept = {"role": "assistant", "content": None, "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept])])
+        assert s.attach([USER, AGAIN], None) is None
+
+    def test_reused_call_ids_stay_on_their_path(self):
+        kept = {**CALLED, "reasoning_content": "because"}
+        s = Session(
+            turns=[
+                turn([1], [2], [USER, kept]),
+                turn([3], [4], [RESULT, kept], 0),
+                turn([5], [6], [OTHER, kept]),
+                turn([7], [8], [RESULT, kept], 2),
+            ]
+        )
+        assert s.attach([USER, CALLED, RESULT, CALLED, AGAIN], None) == 1
+        assert s.attach([USER, CALLED, {**RESULT, "content": "edited"}, CALLED, AGAIN], None) == 0
+
+    @pytest.mark.parametrize("content", [None, "ok"])
+    def test_reasoning_collisions_use_the_latest_tie(self, content):
+        s = Session(
+            turns=[
+                turn([1], [i], [USER, {**REPLY, "content": content, "reasoning_content": r}])
+                for i, r in enumerate(("first", "second"), 2)
+            ]
+        )
+        assert s.attach([USER, {**REPLY, "content": content, "reasoning_content": "first"}, AGAIN], None) == 1
+
+    @pytest.mark.parametrize("content", [None, "ok"])
+    def test_omitted_reasoning_cannot_continue_a_cut_turn(self, content):
+        kept = {**REPLY, "content": content, "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept], finish=FinishReason.LENGTH)])
+        assert s.attach([USER, {**REPLY, "content": content}, AGAIN], None) is None
+
+    def test_omitted_reasoning_still_requires_the_same_tools(self):
+        kept = {**CALLED, "reasoning_content": "because"}
+        s = Session(turns=[turn([1], [2], [USER, kept], tools=[TOOL])])
         assert s.attach([USER, CALLED, RESULT], None) is None
+        assert s.attach([USER, CALLED, RESULT], [TOOL]) == 0
 
     def test_matches_an_empty_text_however_written(self):
         s = Session(turns=[turn([1], [2], [USER, {**CALLED, "content": None}])])

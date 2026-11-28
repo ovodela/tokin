@@ -66,6 +66,11 @@ def test_messages_drop_unknown_keys():
     assert got.messages == [{"role": "user", "content": "hi"}]
 
 
+def test_reasoning_is_not_an_alias_for_reasoning_content():
+    got = request(messages=[{"role": "assistant", "content": "ok", "reasoning": "provider-specific"}])
+    assert got.chat_request().messages == [{"role": "assistant", "content": "ok"}]
+
+
 def test_tools_keep_the_key_order_they_came_in():
     tool = {"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}
     assert list(request(tools=[tool]).tools[0]) == ["type", "function"]

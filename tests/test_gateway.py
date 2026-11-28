@@ -142,6 +142,61 @@ class TestChat:
         await g.chat(s, ChatRequest([USER, REPLY, AGAIN]))
         assert g.engine.calls[1][0] == served + chatml.encode(chatml.apply_increment([AGAIN]))
 
+    @pytest.mark.parametrize("call", [False, True], ids=["text", "call"])
+    async def test_omitted_reasoning_keeps_sampled_prefixes(self, gateway, chatml, call):
+        text = '<tool_call>{"name": "f", "arguments": {}}</tool_call>' if call else "ok"
+        sampled = said(f"<think>because</think>{text}")
+        sampled = Generation(sampled.token_ids, sampled.finish_reason, [-0.5] * len(sampled))
+        tools = [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}] if call else None
+        g, s, history = gateway(sampled, sampled, sampled), Session(), [USER]
+        expected = chatml.encode(chatml.apply(history, tools))
+        for i in range(3):
+            prefix = s.rollout(i - 1).token_ids if i else []
+            reply = await g.chat(s, ChatRequest(history, tools))
+            assert reply.message["reasoning_content"] == "because"
+            assert g.engine.calls[i][0] == prefix + expected
+            echo = {k: v for k, v in reply.message.items() if k != "reasoning_content"}
+            added = {"role": "tool", "tool_call_id": echo["tool_calls"][0]["id"], "content": "done"} if call else AGAIN
+            expected = chatml.encode(chatml.apply_increment([added], tools, tool_calls=reply.message.get("tool_calls")))
+            history = [*history, echo, added]
+        assert [t.parent for t in s.turns] == [None, 0, 1]
+        rollout = Session.unpack(s.pack()).rollouts[0]
+        assert rollout.token_ids == s.rollouts[0].token_ids
+        assert rollout.logprobs == [-0.5 if m else 0.0 for m in rollout.loss_mask]
+        assert sum(rollout.loss_mask) == 3 * len(sampled)
+
+    async def test_forks_without_reasoning_generate_concurrently(self, gateway, chatml):
+        g, s = gateway(said("<think>because</think>ok")), Session()
+        await g.chat(s, ChatRequest([USER]))
+        prefix = s.rollout(0).token_ids
+        both, inputs = asyncio.Event(), []
+
+        async def generate(token_ids, params, images=()):
+            inputs.append(token_ids)
+            if len(inputs) == 2:
+                both.set()
+            await both.wait()
+            return said("ok")
+
+        g.engine.generate = generate
+        await asyncio.wait_for(asyncio.gather(*(g.chat(s, ChatRequest([USER, REPLY, m])) for m in (AGAIN, OTHER))), 1)
+        assert inputs == [prefix + chatml.encode(chatml.apply_increment([m])) for m in (AGAIN, OTHER)]
+        assert [t.parent for t in s.turns] == [None, 0, 0]
+        assert len(s.rollouts) == 2
+
+    @pytest.mark.parametrize("finish", [FinishReason.STOP, FinishReason.LENGTH])
+    async def test_an_empty_retry_keeps_both_recorded_leaves(self, gateway, finish):
+        g, s = gateway(said("<think>because</think>", finish), said("ok")), Session()
+        await g.chat(s, ChatRequest([USER]))
+        await g.chat(s, ChatRequest([USER]))
+        assert [t.parent for t in s.turns] == [None, None]
+        assert s.turns[0].prompt == s.turns[1].prompt
+        assert len(s.rollouts) == 2
+        assert s.turns[0].messages[-1]["content"] is None
+        assert s.attach([USER, {"role": "assistant", "content": "", "tool_calls": []}, AGAIN], None) == (
+            0 if finish is FinishReason.STOP else None
+        )
+
     async def test_prompt_past_the_context_is_refused(self, gateway):
         with pytest.raises(ContextLengthExceededError):
             await gateway(context_length=5).chat(Session(), ChatRequest([USER]))

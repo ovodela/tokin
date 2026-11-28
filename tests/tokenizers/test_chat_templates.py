@@ -13,8 +13,10 @@ from tokin.chat_templates.glm45 import GLM45ChatTemplate
 from tokin.chat_templates.qwen25 import Qwen25ChatTemplate
 from tokin.chat_templates.qwen35 import Qwen35ChatTemplate
 from tokin.chat_templates.qwen38 import Qwen38ChatTemplate
+from tokin.gateway import ChatRequest
 from tokin.harness_apis import OpenAIResponsesRequest
 from tokin.rollout import FinishReason, Generation
+from tokin.session import Session
 
 TOOLS = [
     {
@@ -42,6 +44,38 @@ CONTENTS = ["And London?", "旧金山呢？", "  spaced out \n\n", "", '{"json":
 
 def user(content):
     return {"role": "user", "content": content}
+
+
+@pytest.mark.parametrize("reasoning", [None, "edited"], ids=["omitted", "rewritten"])
+@pytest.mark.parametrize("branch", [False, True], ids=["linear", "branch"])
+async def test_reasoning_changes_keep_the_sampled_prefix(template, gateway, reasoning, branch):
+    text = "tokin-retained-reasoning</think>\n\nok"
+    if not template.opens_reasoning:
+        text = "<think>" + text
+    sampled = Generation(template.encode(text + template.stop[0]), FinishReason.STOP)
+    g = gateway(sampled, sampled, sampled, context_length=8192)
+    g.template = template
+    session = Session()
+    parents = [None, 0, 0 if branch else 1]
+    for i, parent in enumerate(parents):
+        rollout = session.rollout(parent)
+        history = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in rollout.messages]
+        if reasoning is not None:
+            for message in history:
+                if message["role"] == "assistant":
+                    message["reasoning_content"] = reasoning
+        observation = USER if parent is None else user(f"again {i}")
+        history.append(observation)
+        expected = template.encode(
+            template.apply(history) if parent is None else template.apply_increment([observation])
+        )
+        reply = await g.chat(session, ChatRequest(history))
+        assert reply.message["reasoning_content"] == "tokin-retained-reasoning"
+        assert g.engine.calls[i][0] == rollout.token_ids + expected
+        assert template.decode(g.engine.calls[i][0]).count("tokin-retained-reasoning") == len(rollout.turns)
+    assert [t.parent for t in session.turns] == parents
+    assert len(session.rollouts) == (2 if branch else 1)
+    assert [r.token_ids for r in session.rollouts] == [r.token_ids for r in Session.unpack(session.pack()).rollouts]
 
 
 # The user message a Responses developer message becomes once the conversation has begun.

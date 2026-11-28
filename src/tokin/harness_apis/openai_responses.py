@@ -47,7 +47,7 @@ def served(reason: str) -> WrapValidator:
 
 
 # Items and parts refuse keys they do not declare. Those an item is served with come back and are read by nothing:
-# no template renders them, and reasoning continues by its raw text.
+# no template renders them, and unmatched history renders reasoning by its raw text.
 class TextPart(BaseModel, extra="forbid"):
     type: Literal["input_text", "output_text"]
     text: str
@@ -98,8 +98,8 @@ class ReasoningItem(ServedItem):
     def has_raw_text(self) -> Self:
         if self.content is None:
             raise ValueError(
-                "a reasoning item must carry its raw text in `content`: a session continues a turn by the reasoning "
-                "the model sampled, which `summary` and `encrypted_content` do not give back"
+                "a reasoning item must carry its raw text in `content` to render unmatched history: "
+                "`summary` and `encrypted_content` do not give it back"
             )
         return self
 
