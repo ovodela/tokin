@@ -44,6 +44,20 @@ def user(content):
     return {"role": "user", "content": content}
 
 
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [USER],
+        [USER, {"role": "assistant", "content": ""}, {"role": "assistant", "content": "second"}],
+    ],
+    ids=["string shorthand", "empty assistant"],
+)
+def test_responses_input_preserves_the_chat_render(template, messages):
+    given = messages[0]["content"] if len(messages) == 1 else messages
+    translated = OpenAIResponsesRequest.model_validate({"model": "m", "input": given}).chat_request().messages
+    assert template.encode(template.apply(translated)) == template.encode(template.apply(messages))
+
+
 # The user message a Responses developer message becomes once the conversation has begun.
 DEVELOPER = (
     OpenAIResponsesRequest.model_validate(

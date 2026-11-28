@@ -161,6 +161,33 @@ def test_text_parts_are_joined():
     assert request(input=[{**USER, "content": parts}]).chat_request().messages == [{"role": "user", "content": "hi"}]
 
 
+@pytest.mark.parametrize("given", ["hi", [{"role": "user", "content": "hi"}]], ids=["string", "message shorthand"])
+def test_input_shorthand_becomes_a_user_message(given):
+    assert request(input=given).chat_request().messages == [{"role": "user", "content": "hi"}]
+
+
+def test_input_schema_describes_shorthand():
+    schema = OpenAIResponsesRequest.model_json_schema()
+    assert {choice["type"] for choice in schema["properties"]["input"]["anyOf"]} == {"string", "array"}
+    assert "type" not in schema["$defs"]["MessageItem"]["required"]
+
+
+def test_a_non_message_still_needs_its_type():
+    call = {"call_id": "c1", "name": "f", "arguments": "{}"}
+    with pytest.raises(ValidationError, match="Unable to extract tag"):
+        request(input=[USER, call])
+
+
+@pytest.mark.parametrize("thinking", [False, True], ids=["messages only", "after reasoning"])
+def test_an_empty_assistant_message_keeps_its_place(thinking):
+    prefix = [{"type": "reasoning", "content": [{"type": "reasoning_text", "text": "hm"}]}] if thinking else []
+    empty = {"type": "message", "role": "assistant", "content": ""}
+    following = {**empty, "content": "second"}
+    messages = request(input=[USER, *prefix, empty, following]).chat_request().messages
+    expected = {"role": "assistant", "content": "", **({"reasoning_content": "hm"} if thinking else {})}
+    assert messages == [{"role": "user", "content": "hi"}, expected, {"role": "assistant", "content": "second"}]
+
+
 def test_function_calls_join_the_reply_and_outputs_answer_them():
     said = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}
     call = {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"}

@@ -75,7 +75,7 @@ class ServedItem(BaseModel, extra="forbid"):
 
 
 class MessageItem(ServedItem):
-    type: Literal["message"]
+    type: Literal["message"] = "message"
     role: Literal["user", "assistant", "system", "developer"]
     content: Text
     status: Status | None = None
@@ -240,6 +240,20 @@ class OpenAIResponsesRequest(HarnessRequest, extra="forbid"):
 
     _chat: OpenAIChatRequest = PrivateAttr()
 
+    @field_validator("input", mode="before", json_schema_input_type=str | list[Item])
+    @classmethod
+    def normalize_input(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [{"type": "message", "role": "user", "content": value}]
+        if isinstance(value, list):
+            return [
+                {"type": "message", **item}
+                if isinstance(item, dict) and "type" not in item and "role" in item
+                else item
+                for item in value
+            ]
+        return value
+
     @staticmethod
     def _flatten(tools: list[Tool]) -> dict[str, tuple[NamespaceTool | None, FunctionTool | CustomTool]]:
         """Each tool by the name chat serves it under, with its namespace; a namespace's functions are `namespace.name`.
@@ -292,7 +306,7 @@ class OpenAIResponsesRequest(HarnessRequest, extra="forbid"):
         system: list[str] = []
         messages: list[dict[str, Any]] = []
         # A turn's items come in the order `response` gives them: reasoning, then text, then calls, all one reply.
-        for item in self.input:
+        for i, item in enumerate(self.input):
             reply = messages[-1] if messages and messages[-1]["role"] == "assistant" else None
             match item:
                 case MessageItem(role="system" | "developer") if not messages:
@@ -300,7 +314,7 @@ class OpenAIResponsesRequest(HarnessRequest, extra="forbid"):
                 case MessageItem(role="system" | "developer"):
                     tagged = f"<{item.role}_message>\n{item.content}\n</{item.role}_message>"
                     messages.append({"role": "user", "content": tagged})
-                case MessageItem(role="assistant") if reply and not (reply["content"] or reply.get("tool_calls")):
+                case MessageItem(role="assistant") if reply and i and isinstance(self.input[i - 1], ReasoningItem):
                     reply["content"] = item.content
                 case MessageItem():
                     messages.append({"role": item.role, "content": item.content})

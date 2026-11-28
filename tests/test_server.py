@@ -37,9 +37,28 @@ async def test_a_session_serves_chat_completions(serve):
     assert completion.choices[0].message.content == "ok" and completion.choices[0].finish_reason == "stop"
 
 
-async def test_a_session_serves_responses(serve):
-    response = await (await harness(serve(said("ok")))).responses.create(model="m", input=[{"type": "message", **USER}])
+@pytest.mark.parametrize("given", ["hi", [USER], [{"type": "message", **USER}]], ids=["string", "shorthand", "typed"])
+async def test_a_session_serves_responses(serve, given):
+    response = await (await harness(serve(said("ok")))).responses.create(model="m", input=given)
     assert response.id.startswith("resp_") and response.output_text == "ok"
+
+
+async def test_responses_keep_an_empty_reply_before_imported_assistant_text(gateway):
+    g = gateway(said(""), said("ok"))
+    server = Server(g)
+    http = over(server)
+    sid = await Session.open(http)
+    client = await harness(http, sid)
+    user = {"type": "message", **USER}
+    first = await client.responses.create(model="m", input=[user])
+    imported = {"type": "message", "role": "assistant", "content": "imported text"}
+    again = {"type": "message", "role": "user", "content": "continue"}
+    history = [user, *[item.model_dump() for item in first.output], imported, again]
+    await client.responses.create(model="m", input=history)
+    session = server.sessions[sid]
+    assert [turn.parent for turn in session.turns] == [None, 0]
+    assert session.turns[1].messages[0] == {"role": "assistant", "content": "imported text"}
+    assert g.engine.calls[1][0][: len(session.rollout(0))] == session.rollout(0).token_ids
 
 
 async def test_an_unknown_session_is_404(serve):
