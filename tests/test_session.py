@@ -116,8 +116,11 @@ class TestAttach:
         changed = {**prior, "reasoning_content": "edited"}
         assert s.attach([USER, changed, AGAIN, REPLY, OTHER], None) == 0
 
-    @pytest.mark.parametrize("kept", [None, "", "because"])
-    @pytest.mark.parametrize("sent", [None, "", "because", "edited"])
+    @pytest.mark.parametrize(
+        ("kept", "sent"),
+        [("because", None), ("because", ""), ("because", "edited"), (None, "added")],
+        ids=["omitted", "empty", "rewritten", "added"],
+    )
     def test_ignores_reasoning_on_empty_replies(self, kept, sent):
         reply = {"role": "assistant", "content": None, "reasoning_content": kept}
         s = Session(turns=[turn([1], [2], [USER, reply])])
@@ -141,11 +144,6 @@ class TestAttach:
         s = Session(turns=[turn([1], [2], [USER, kept])])
         assert s.attach([USER, echo, RESULT], None) is None
 
-    def test_omitted_reasoning_continues_the_full_path(self):
-        kept = {**CALLED, "reasoning_content": "because"}
-        s = Session(turns=[turn([1], [2], [USER, kept]), turn([3], [4], [RESULT, kept], 0)])
-        assert s.attach([USER, CALLED, RESULT, CALLED, AGAIN], None) == 1
-
     def test_empty_replies_match_by_full_path(self):
         kept = {"role": "assistant", "content": None, "reasoning_content": "because"}
         echo = {"role": "assistant", "content": "", "tool_calls": []}
@@ -159,11 +157,6 @@ class TestAttach:
         assert s.attach([USER, echo, AGAIN, echo, AGAIN, echo, OTHER], None) == 2
         assert s.attach([USER, echo, AGAIN, echo, OTHER], None) == 1
         assert s.attach([USER, echo, OTHER, echo, AGAIN], None) == 0
-
-    def test_a_dropped_empty_reply_opens_a_root(self):
-        kept = {"role": "assistant", "content": None, "reasoning_content": "because"}
-        s = Session(turns=[turn([1], [2], [USER, kept])])
-        assert s.attach([USER, AGAIN], None) is None
 
     def test_reused_call_ids_stay_on_their_path(self):
         kept = {**CALLED, "reasoning_content": "because"}

@@ -207,7 +207,7 @@ type Tool = Annotated[
 
 
 class Reasoning(BaseModel, extra="forbid"):
-    """Empty: an effort or a summary would change the turn, and the template takes neither."""
+    """Per-request reasoning controls are not served; template options are fixed when the gateway is built."""
 
 
 class OpenAIResponsesRequest(HarnessRequest, extra="forbid"):
