@@ -69,7 +69,7 @@ class Session:
 
         - a root matches only the `tools` it was rendered with: they render into its first prompt;
         - a reply matches by its text and ordered tool call ids, an empty text however written;
-        - reasoning is not compared: the sampled ids stand for whatever the harness dropped or rewrote;
+        - reasoning is not compared: the stored prompt and generation ids are reused as recorded;
         - a call's name and arguments are not compared: harnesses rewrite them (pi `{}`, opencode `invalid`), and the
           ids the model sampled stand for them;
         - a turn cut at `length` continues nothing: it ends before its stop id, so a request that keeps its reply

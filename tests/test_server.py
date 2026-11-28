@@ -86,7 +86,7 @@ async def test_null_reasoning_is_refused_before_generation(gateway):
     client = await harness(http, sid)
     await client.chat.completions.create(model="m", messages=[USER])
     echo = {"role": "assistant", "content": "ok", "reasoning_content": None}
-    with pytest.raises(BadRequestError) as error:
+    with pytest.raises(BadRequestError, match="reasoning_content") as error:
         await client.chat.completions.create(model="m", messages=[USER, echo, {"role": "user", "content": "again"}])
     assert error.value.param == "messages[1]"
     assert len(g.engine.calls) == len(server.sessions[sid].turns) == 1

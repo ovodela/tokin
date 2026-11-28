@@ -110,6 +110,12 @@ class TestAttach:
         s = Session(turns=[turn([1], [2], [USER, kept])])
         assert s.attach([USER, {**REPLY, "reasoning_content": "edited"}, AGAIN], None) == 0
 
+    def test_ignores_reasoning_in_prompt_history(self):
+        prior = {**REPLY, "content": "prior answer", "reasoning_content": "prior thinking"}
+        s = Session(turns=[turn([1], [2], [USER, prior, AGAIN, REPLY])])
+        changed = {**prior, "reasoning_content": "edited"}
+        assert s.attach([USER, changed, AGAIN, REPLY, OTHER], None) == 0
+
     @pytest.mark.parametrize("kept", [None, "", "because"])
     @pytest.mark.parametrize("sent", [None, "", "because", "edited"])
     def test_ignores_reasoning_on_empty_replies(self, kept, sent):
